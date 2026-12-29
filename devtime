@@ -139,11 +139,14 @@ def track(db, roots):
         os.close(fd)
 
 
-def today(db, idle):
+def report(db, idle, weekly):
     day = dt.date.today()
+    cells = [[0] * 24 for _ in range(7)]
+    if weekly:
+        day -= dt.timedelta(days=day.weekday())
     start, end = [
         int(dt.datetime.combine(day + dt.timedelta(days=i), dt.time()).timestamp())
-        for i in (0, 1)
+        for i in (0, 7 if weekly else 1)
     ]
     totals = collections.Counter()
     last = None
@@ -155,11 +158,30 @@ def today(db, idle):
             delta = interval(last[0], t, last[1] == pid, idle, start, end)
             if delta:
                 totals[pid] += delta
+                if weekly:
+                    left = max(last[0], start)
+                    split_hours(cells, left, left + delta)
         last = t, pid
+    if weekly:
+        print("Minutes", *(f"{hour:02}" for hour in range(24)))
+        for i, row in enumerate(cells):
+            print(day + dt.timedelta(days=i), *(f"{sec // 60:02}" for sec in row))
+        print("Heatmap")
+        for row in cells:
+            print("".join("·▁▂▃▄▅▆▇█"[min(8, (sec + 449) // 450)] for sec in row))
     for k, root in db.execute("SELECT id,root FROM project ORDER BY root"):
         if k in totals:
             print(safe(root), totals[k] // 60, "min")
     print("Total", sum(totals.values()) // 60, "min (estimated)")
+
+
+def split_hours(cells, left, end):
+    # Advance in absolute time so repeated wall-clock hours share one bucket.
+    while left < end:
+        stamp = dt.datetime.fromtimestamp(left)
+        n = min(end - left, 60 - stamp.second)
+        cells[stamp.weekday()][stamp.hour] += n
+        left += n
 
 
 def main():
@@ -167,16 +189,17 @@ def main():
         description="Estimates from saves and commits. Offline work may be omitted."
     )
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("week").add_argument("--idle", default="30m")
     sub.add_parser("today").add_argument("--idle", default="30m")
     sub.add_parser("track").add_argument("paths", nargs="+")
     sub.add_parser("import-git").add_argument("paths", nargs=1)
     a = p.parse_args()
     try:
         with database() as db:
-            if a.cmd == "today":
+            if a.cmd in ("today", "week"):
                 if not re.fullmatch("[1-9][0-9]{0,7}m", a.idle):
                     p.error("invalid idle")
-                return today(db, int(a.idle[:-1]) * 60)
+                return report(db, int(a.idle[:-1]) * 60, a.cmd == "week")
             roots = {}
             for v in a.paths:
                 root = Path(v).resolve()

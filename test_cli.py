@@ -81,4 +81,17 @@ with tempfile.TemporaryDirectory() as d:
             ],
         )
     assert "Total 10 min" in run("today")
+    assert "Heatmap" in run("week")
+    split = runpy.run_path(str(exe))["split_hours"]
+    os.environ["TZ"] = "America/New_York"
+    time.tzset()
+    for day, hour, seconds in [
+        (datetime.date(2025, 3, 9), 2, 0),
+        (datetime.date(2025, 11, 2), 1, 7200),
+    ]:
+        start = int(datetime.datetime.combine(day, datetime.time()).timestamp())
+        cells = [[0] * 24 for _ in range(7)]
+        split(cells, start - 60, start + 14400)
+        assert cells[6][hour] == seconds and cells[5][23] == 60
+        assert sum(map(sum, cells)) == 14460
 print("CLI checks passed")
