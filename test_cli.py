@@ -62,4 +62,23 @@ with tempfile.TemporaryDirectory() as d:
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=5)
+    assert b"secret" not in Path("db/devtime/activity.sqlite").read_bytes()
+    assert db.execute("select count(*) from project").fetchone() == (1,)
+    with db:
+        db.execute("delete from event")
+        midnight = int(
+            datetime.datetime.combine(
+                datetime.date.today(), datetime.time()
+            ).timestamp()
+        )
+        db.executemany(
+            "insert into event values(?,?,?)",
+            [
+                (1, midnight - 600, "git"),
+                (1, midnight + 600, "git"),
+                (2, midnight + 1200, "git"),
+                (1, midnight + 1800, "git"),
+            ],
+        )
+    assert "Total 10 min" in run("today")
 print("CLI checks passed")
