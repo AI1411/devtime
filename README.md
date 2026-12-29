@@ -36,3 +36,20 @@ Total                          4h 00m
 - [ ] 作業の区切りとする無操作時間を設定できるようにする
 - [ ] プロジェクトを切り替えたときに重複する時間を二重に数えないようにする
 - [ ] 日別・週別の集計と、時間帯ごとのヒートマップを表示する
+
+## 設計と実装タスク
+
+[要件定義](docs/requirements.md) · [詳細設計](docs/design.md) · [Issue 一覧](https://github.com/AI1411/devtime/issues)
+
+P0 は初版、P1 は後続の拡張です。
+
+<a name="tasks"></a>
+
+| 優先度 | 要件 | タスク | 先行要件 |
+| --- | --- | --- | --- |
+| P0 | [R01](docs/requirements.md#r01) | [#1 プロジェクト登録と SQLite の保存処理を実装する](https://github.com/AI1411/devtime/issues/1) | なし |
+| P0 | [R02](docs/requirements.md#r02) | [#2 track で明示指定した作業ツリーの保存イベントを記録する](https://github.com/AI1411/devtime/issues/2) | R01 |
+| P0 | [R03](docs/requirements.md#r03) | [#3 Git 履歴から自分の活動時刻を取り込む](https://github.com/AI1411/devtime/issues/3) | R01 |
+| P0 | [R04](docs/requirements.md#r04) | [#4 無操作時間とプロジェクト切替を考慮して区間を計算する](https://github.com/AI1411/devtime/issues/4) | R01 |
+| P0 | [R05](docs/requirements.md#r05) | [#5 today で日別のプロジェクト合計を表示する](https://github.com/AI1411/devtime/issues/5) | R02、R03、R04 |
+| P1 | [R06](docs/requirements.md#r06) | [#6 週次レポートと時間帯別ヒートマップを追加する](https://github.com/AI1411/devtime/issues/6) | R05 |
