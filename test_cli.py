@@ -95,3 +95,32 @@ with tempfile.TemporaryDirectory() as d:
         assert cells[6][hour] == seconds and cells[5][23] == 60
         assert sum(map(sum, cells)) == 14460
 print("CLI checks passed")
+
+with tempfile.TemporaryDirectory() as d:
+    os.chdir(d)
+    os.environ["XDG_DATA_HOME"] = d + "/storage"
+    assert "2026-04-15" in run("today", "--date", "2026-04-15")
+    run("today", "--date", "2026-02-30", code=2)
+    assert "missing" in run("track", "missing", code=2)
+    assert "Mon" in run("week")
+    db = runpy.run_path(str(exe))["database"]()
+    with db:
+        db.execute("insert into project values(1,?)", (str(Path.cwd()),))
+        db.executemany(
+            "insert into event values(?,?,'save')",
+            [
+                (1, midnight),
+                (1, midnight + 600),
+                (2, midnight + 800),
+                (1, midnight + 900),
+            ],
+        )
+    s = run(
+        "today",
+        "--date",
+        datetime.datetime.fromtimestamp(midnight).date().isoformat(),
+        "--project",
+        ".",
+        "--explain",
+    )
+    assert "switch" in s and "600 s" in s and "Total 10 min" in s
