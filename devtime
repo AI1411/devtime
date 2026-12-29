@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+import ctypes
+import os
+import sys
+from pathlib import Path
+
+lib = ctypes.CDLL(str(Path(__file__).resolve().with_name("core.so")))
+
+
+def bind(name, *types):
+    f = getattr(lib, name)
+    f.restype = ctypes.c_uint64
+    f.argtypes = types
+    return f
+
+
+U = ctypes.c_uint64
+S = ctypes.c_char_p
+
+
+def safe(s):
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(s))
+
+
+import argparse
+import collections
+import datetime as dt
+import re
+import sqlite3
+import struct
+import subprocess
+import time
+
+interval = bind("interval", U, U, U, U, U, U)
+
+
+def database():
+    folder = (
+        Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "devtime"
+    )
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(folder / "activity.sqlite")
+    db.executescript("""
+ CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, root TEXT UNIQUE);
+ CREATE TABLE IF NOT EXISTS event(pid INTEGER,t INTEGER,source TEXT,UNIQUE(pid,t,source));
+ CREATE INDEX IF NOT EXISTS by_time ON event(t);
+ PRAGMA user_version=1;
+ """)
+    return db
+
+
+def git(path, *args):
+    return subprocess.run(["git", "-C", path, *args], capture_output=True)
+
+
+def register(db, path):
+    db.execute("INSERT OR IGNORE INTO project(root) VALUES(?)", (str(path),))
+    return db.execute("SELECT id FROM project WHERE root=?", (str(path),)).fetchone()[0]
+
+
+def history(db, path, pid):
+    mail = git(path, "config", "user.email").stdout.strip()
+    if not mail:
+        raise OSError("user.email is missing")
+    r = git(path, "log", "--no-merges", "--format=%at%x00%ae")
+    if r.returncode:
+        raise OSError("git log failed")
+    for line in r.stdout.splitlines():
+        t, _, author = line.partition(b"\0")
+        if author == mail:
+            db.execute("INSERT OR IGNORE INTO event VALUES(?,?,'git')", (pid, int(t)))
+
+
+def track(db, roots):
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError("inotify unavailable")
+    watches = {}
+
+    def watch(base):
+        for d, dirs, _ in os.walk(
+            base, onerror=lambda e: print(safe(e), file=sys.stderr)
+        ):
+            dirs[:] = [
+                v for v in dirs if v != ".git" and not (Path(d) / v).is_symlink()
+            ]
+            wd = libc.inotify_add_watch(
+                fd, os.fsencode(d), 0x100 | 0x80 | 8 | 0x2000000 | 0x1000000
+            )
+            if wd < 0:
+                raise OSError("cannot watch directory")
+            watches[wd] = Path(d)
+
+    try:
+        for root in roots:
+            watch(root)
+        print("Tracking", flush=True)
+        while True:
+            data = os.read(fd, 65536)
+            i = 0
+            while i < len(data):
+                wd, mask, _, length = struct.unpack_from("iIII", data, i)
+                i += 16
+                name = os.fsdecode(data[i : i + length].split(b"\0")[0])
+                i += length
+                if mask & 0x4000:
+                    print("event queue overflow", file=sys.stderr)
+                if not name or name == ".git" or wd not in watches:
+                    continue
+                f = watches[wd] / name
+                if f.is_symlink():
+                    continue
+                if mask & 0x40000000:
+                    watch(f)
+                    continue
+                if not mask & (8 | 128):
+                    continue
+                root = max(
+                    (r for r in roots if f.is_relative_to(r)),
+                    key=lambda x: len(x.parts),
+                )
+                r = git(root, "check-ignore", "--", str(f))
+                if r.returncode > 1:
+                    raise OSError("git check-ignore failed")
+                if r.returncode == 1:
+                    with db:
+                        db.execute(
+                            "INSERT OR IGNORE INTO event VALUES(?,?,'save')",
+                            (roots[root], int(time.time())),
+                        )
+    except KeyboardInterrupt:
+        pass
+    finally:
+        os.close(fd)
+
+
+def today(db, idle):
+    day = dt.date.today()
+    start, end = [
+        int(dt.datetime.combine(day + dt.timedelta(days=i), dt.time()).timestamp())
+        for i in (0, 1)
+    ]
+    totals = collections.Counter()
+    last = None
+    for t, pid in db.execute(
+        "SELECT DISTINCT t,pid FROM event WHERE t BETWEEN ? AND ? ORDER BY t,pid",
+        (start - idle, end + idle),
+    ):
+        if last:
+            delta = interval(last[0], t, last[1] == pid, idle, start, end)
+            if delta:
+                totals[pid] += delta
+        last = t, pid
+    for k, root in db.execute("SELECT id,root FROM project ORDER BY root"):
+        if k in totals:
+            print(safe(root), totals[k] // 60, "min")
+    print("Total", sum(totals.values()) // 60, "min (estimated)")
+
+
+def main():
+    p = argparse.ArgumentParser(
+        description="Estimates from saves and commits. Offline work may be omitted."
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("today").add_argument("--idle", default="30m")
+    sub.add_parser("track").add_argument("paths", nargs="+")
+    sub.add_parser("import-git").add_argument("paths", nargs=1)
+    a = p.parse_args()
+    try:
+        with database() as db:
+            if a.cmd == "today":
+                if not re.fullmatch("[1-9][0-9]{0,7}m", a.idle):
+                    p.error("invalid idle")
+                return today(db, int(a.idle[:-1]) * 60)
+            roots = {}
+            for v in a.paths:
+                root = Path(v).resolve()
+                if (
+                    not root.is_dir()
+                    or git(root, "rev-parse", "--show-prefix").stdout != b"\n"
+                ):
+                    p.error("expected Git root")
+                roots[root] = register(db, root)
+            if a.cmd == "track":
+                db.commit()
+                track(db, roots)
+            else:
+                history(db, root, roots[root])
+    except sqlite3.Error as e:
+        raise OSError("database error") from e
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except OSError as e:
+        print(safe(e), file=sys.stderr)
+        sys.exit(1)

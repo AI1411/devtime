@@ -1,0 +1,12 @@
+namespace devtime
+
+@export("interval")
+pub fn interval(a:u64,b:u64,same:u64,idle:u64,start:u64,end:u64)->u64 {
+    if same==0 || b<=a || b-a>idle || b<=start || a>=end {return 0}
+    std.num.min(b,end)-std.num.max(a,start)
+}
+test "boundary clipping" {
+    assert interval(1,31,1,30,10,60)==21
+    assert interval(1,32,1,30,10,60)==0
+    assert interval(1,5,0,30,0,60)==0
+}
