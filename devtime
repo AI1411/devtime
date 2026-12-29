@@ -97,7 +97,15 @@ def track(db, roots):
     # Retain file metadata in memory only. Coalesce multiple saves per second.
     try:
         previous = {r: file_state(r, roots) for r in roots}
-        print("Tracking", flush=True)
+        print("Tracking")
+        for root in sorted(roots):
+            print("Project", safe(root))
+        print(
+            "Database",
+            safe(db.execute("pragma database_list").fetchone()[2]),
+            "Stop with Ctrl+C",
+            flush=True,
+        )
         while True:
             time.sleep(1)
             for root, pid in roots.items():
@@ -114,8 +122,13 @@ def track(db, roots):
         pass
 
 
-def report(db, idle, weekly):
-    day = dt.date.today()
+def report(db, idle, weekly, a):
+    day = getattr(a, "date", None) or dt.date.today()
+    projects = dict(db.execute("select id,root from project"))
+    selected = str(a.project.resolve()) if a.project else None
+    if selected and selected not in projects.values():
+        print("Unknown project", safe(selected), file=sys.stderr)
+        return 2
     cells = [[0] * 24 for _ in range(7)]
     if weekly:
         day -= dt.timedelta(days=day.weekday())
@@ -123,6 +136,7 @@ def report(db, idle, weekly):
         int(dt.datetime.combine(day + dt.timedelta(days=i), dt.time()).timestamp())
         for i in (0, 7 if weekly else 1)
     ]
+    print("Week of" if weekly else "Date", day)
     totals = collections.Counter()
     last = None
     for t, pid in db.execute(
@@ -131,7 +145,24 @@ def report(db, idle, weekly):
     ):
         if last:
             delta = interval(last[0], t, last[1] == pid, idle, start, end)
-            if delta:
+            include = not selected or projects.get(pid) == selected
+            if a.explain and include and t > start and last[0] < end:
+                reason = (
+                    "switch"
+                    if last[1] != pid
+                    else "idle"
+                    if t - last[0] > idle
+                    else "counted"
+                )
+                print(
+                    dt.datetime.fromtimestamp(max(last[0], start)),
+                    dt.datetime.fromtimestamp(min(t, end)),
+                    reason,
+                    delta,
+                    "s",
+                    f"{delta / 60:.2f} min",
+                )
+            if delta and include:
                 totals[pid] += delta
                 if weekly:
                     left = max(last[0], start)
@@ -141,9 +172,26 @@ def report(db, idle, weekly):
         print("Minutes", *(f"{hour:02}" for hour in range(24)))
         for i, row in enumerate(cells):
             print(day + dt.timedelta(days=i), *(f"{sec // 60:02}" for sec in row))
-        print("Heatmap")
-        for row in cells:
-            print("".join("·▁▂▃▄▅▆▇█"[min(8, (sec + 449) // 450)] for sec in row))
+        import shutil
+
+        width = shutil.get_terminal_size().columns
+        print("Heatmap  · 0 min | ▁ to █ in 7.5 min steps (█ >52.5 min)")
+        step = 24 if width >= 40 else 12 if width >= 28 else 6
+        for offset in range(0, 24, step):
+            print(
+                " " * 15 + "".join(str(h // 10) for h in range(offset, offset + step))
+            )
+            print(" " * 15 + "".join(str(h % 10) for h in range(offset, offset + step)))
+            for i, row in enumerate(cells):
+                date = day + dt.timedelta(days=i)
+                print(
+                    date,
+                    ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[i],
+                    "".join(
+                        "·▁▂▃▄▅▆▇█"[min(8, (sec + 449) // 450)]
+                        for sec in row[offset : offset + step]
+                    ),
+                )
     for k, root in db.execute("SELECT id,root FROM project ORDER BY root"):
         if k in totals:
             print(safe(root), totals[k] // 60, "min")
@@ -164,8 +212,22 @@ def main():
         description="Estimates from saves and commits. Offline work may be omitted."
     )
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("week").add_argument("--idle", default="30m")
-    sub.add_parser("today").add_argument("--idle", default="30m")
+    for command in ("week", "today"):
+        section = sub.add_parser(command)
+        section.add_argument("--idle", default="30m")
+        section.add_argument("--project", type=Path)
+        section.add_argument("--explain", action="store_true")
+        if command == "today":
+
+            def date_arg(value):
+                try:
+                    return dt.datetime.strptime(value, "%Y-%m-%d").date()
+                except ValueError:
+                    raise argparse.ArgumentTypeError(
+                        "use a valid date, e.g. 2026-04-15"
+                    )
+
+            section.add_argument("--date", type=date_arg)
     sub.add_parser("track").add_argument("paths", nargs="+")
     sub.add_parser("import-git").add_argument("paths", nargs=1)
     a = p.parse_args()
@@ -174,7 +236,7 @@ def main():
             if a.cmd in ("today", "week"):
                 if not re.fullmatch("[1-9][0-9]{0,7}m", a.idle):
                     p.error("invalid idle")
-                return report(db, int(a.idle[:-1]) * 60, a.cmd == "week")
+                return report(db, int(a.idle[:-1]) * 60, a.cmd == "week", a)
             roots = {}
             for v in a.paths:
                 root = Path(v).resolve()
@@ -182,7 +244,7 @@ def main():
                     not root.is_dir()
                     or git(root, "rev-parse", "--show-prefix").stdout != b"\n"
                 ):
-                    p.error("expected Git root")
+                    p.error(f"{safe(root)}: expected Git root, try devtime track .")
                 roots[root] = register(db, root)
             if a.cmd == "track":
                 db.commit()

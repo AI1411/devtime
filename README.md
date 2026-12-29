@@ -77,3 +77,45 @@ P0 は初版、P1 は追加機能です。
 | P0 | [R04](docs/requirements.md#r04) | [#4 無操作時間とプロジェクト切替を考慮して区間を計算する](https://github.com/AI1411/devtime/issues/4) | R01 |
 | P0 | [R05](docs/requirements.md#r05) | [#5 today で日別のプロジェクト合計を表示する](https://github.com/AI1411/devtime/issues/5) | R02、R03、R04 |
 | P1 | [R06](docs/requirements.md#r06) | [#6 週次レポートと時間帯別ヒートマップを追加する](https://github.com/AI1411/devtime/issues/6) | R05 |
+
+## 操作例
+
+### 監視開始時に対象プロジェクトと記録先を確認できるようにする
+
+```sh
+devtime track . ../api
+```
+
+正規化して重複を除いた対象一覧、DB の場所、停止方法を表示する。
+
+### 前日や過去の日付の作業レポートを表示する
+
+```sh
+devtime today --date 2026-04-15
+```
+
+指定した現地日付を見出しに示し、その日と重なる作業時間だけを集計する。
+
+### プロジェクトを指定して集計を絞り込む
+
+```sh
+devtime week --project ./api
+```
+
+today と week の両方で対象の行・合計・時間帯表示が一致する。
+
+### 推定時間の根拠を作業区間ごとに表示する
+
+```sh
+devtime today --explain --idle 30m
+```
+
+開始・終了・採用分数と、長い空白やプロジェクト切替などの除外理由を表示する。
+
+### 週間ヒートマップに曜日と濃淡の凡例を付ける
+
+```sh
+devtime week
+```
+
+各行に曜日と日付、上部に時刻の目盛りを付け、濃淡が表す時間の範囲を示す。
