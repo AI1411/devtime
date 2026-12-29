@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as d:
         assert p.stdout.readline().strip() == b"Tracking"
         Path("ignore").write_text("private")
         Path("file").write_text("secret")
-        for _ in range(100):
+        for _ in range(250):
             if db.execute("select count(*) from event where source='save'").fetchone()[
                 0
             ]:

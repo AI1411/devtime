@@ -6,13 +6,13 @@ import datetime as dt
 import os
 import re
 import sqlite3
-import struct
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-lib = ctypes.CDLL(str(Path(__file__).resolve().with_name("core.so")))
+lib = ctypes.CDLL(str(Path(__file__).resolve().with_name("core.dylib")))
 
 
 def bind(name, *types):
@@ -34,7 +34,8 @@ interval = bind("interval", U, U, U, U, U, U)
 
 def database():
     folder = (
-        Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "devtime"
+        Path(os.getenv("XDG_DATA_HOME") or Path.home() / "Library/Application Support")
+        / "devtime"
     )
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(folder / "activity.sqlite")
@@ -69,74 +70,48 @@ def history(db, path, pid):
             db.execute("INSERT OR IGNORE INTO event VALUES(?,?,'git')", (pid, int(t)))
 
 
-IN_CREATE, IN_MOVED_TO, IN_CLOSE_WRITE = 0x100, 0x80, 8
-IN_DONT_FOLLOW, IN_ONLYDIR = 0x2000000, 0x1000000
+def file_state(root, roots):
+    listing = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    if listing.returncode:
+        raise OSError("git ls-files failed")
+    state = {}
+    for raw in listing.stdout.split(b"\0"):
+        if not raw:
+            continue
+        f = root / os.fsdecode(raw)
+        if any(
+            parent in roots and parent != root and parent.is_relative_to(root)
+            for parent in f.parents
+        ):
+            continue
+        try:
+            info = f.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            state[f] = (info.st_ino, info.st_mtime_ns, info.st_size)
+    return state
 
 
 def track(db, roots):
-    libc = ctypes.CDLL(None)
-    fd = libc.inotify_init1(os.O_CLOEXEC)
-    if fd < 0:
-        raise OSError("inotify unavailable")
-    watches = {}
-
-    def watch(base):
-        for d, dirs, _ in os.walk(
-            base, onerror=lambda e: print(safe(e), file=sys.stderr)
-        ):
-            dirs[:] = [
-                v for v in dirs if v != ".git" and not (Path(d) / v).is_symlink()
-            ]
-            wd = libc.inotify_add_watch(
-                fd,
-                os.fsencode(d),
-                IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_DONT_FOLLOW | IN_ONLYDIR,
-            )
-            if wd < 0:
-                raise OSError("cannot watch directory")
-            watches[wd] = Path(d)
-
+    # Retain file metadata in memory only. Coalesce multiple saves per second.
     try:
-        for root in roots:
-            watch(root)
+        previous = {r: file_state(r, roots) for r in roots}
         print("Tracking", flush=True)
         while True:
-            data = os.read(fd, 65536)
-            i = 0
-            while i < len(data):
-                wd, mask, _, length = struct.unpack_from("iIII", data, i)
-                i += 16
-                name = os.fsdecode(data[i : i + length].split(b"\0")[0])
-                i += length
-                if mask & 0x4000:
-                    print("event queue overflow", file=sys.stderr)
-                if not name or name == ".git" or wd not in watches:
-                    continue
-                f = watches[wd] / name
-                if f.is_symlink():
-                    continue
-                if mask & 0x40000000:
-                    watch(f)
-                    continue
-                if not mask & (IN_CLOSE_WRITE | IN_MOVED_TO):
-                    continue
-                root = max(
-                    (r for r in roots if f.is_relative_to(r)),
-                    key=lambda x: len(x.parts),
-                )
-                r = git(root, "check-ignore", "--", str(f))
-                if r.returncode > 1:
-                    raise OSError("git check-ignore failed")
-                if r.returncode == 1:
+            time.sleep(1)
+            for root, pid in roots.items():
+                current = file_state(root, roots)
+                changed = any(previous[root].get(f) != v for f, v in current.items())
+                if changed:
                     with db:
                         db.execute(
                             "INSERT OR IGNORE INTO event VALUES(?,?,'save')",
-                            (roots[root], int(time.time())),
+                            (pid, int(time.time())),
                         )
+                previous[root] = current
     except KeyboardInterrupt:
         pass
-    finally:
-        os.close(fd)
 
 
 def report(db, idle, weekly):

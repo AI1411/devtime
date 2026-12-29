@@ -2,14 +2,27 @@
 
 ローカルのファイル変更や Git の履歴から、プロジェクトごとの開発時間を推定します。日報を書くときや、1週間の時間配分を振り返るときに使うツールです。
 
-## ビルドと実行
+## インストール
 
-Linux x86-64、Blood 0.0.26、Clang 16 以上、Python 3.11 以上、Make、Git を使用します。Blood の共有ライブラリを Python 標準ライブラリから呼び出します。初回とソース変更時はリポジトリ直下で以下を実行してください。
+Apple Silicon 搭載の macOS 15 以降に対応しています。ビルドには Xcode Command Line Tools が必要です。
+
+```sh
+brew install ai1411/tap/devtime
+brew test ai1411/tap/devtime
+```
+
+Homebrew が Python 3.13 を管理し、Blood 0.0.26 はビルド時だけ使用します。保存先は `~/Library/Application Support/devtime/activity.sqlite` です。`track` は Git 対象ファイルの更新を約1秒ごとに確認します。間隔内に作成・削除されたファイルは検出できません。
+
+<details>
+<summary>ソースから開発する場合</summary>
+
+Blood 0.0.26 と Python 3.13 を用意し、リポジトリ直下で実行します。
 
 ```sh
 make check
-./devtime today
 ```
+
+</details>
 
 ## 拡張機能
 

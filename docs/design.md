@@ -4,7 +4,7 @@
 
 ## 実装方針
 
-[Blood](https://github.com/anomalyco/blood) を使用する。初版の検証環境は Linux x86-64 を想定する。以下の型名と処理名は設計上の仮称で、Blood の既存 API を示すものではない。
+[Blood](https://github.com/anomalyco/blood) を使用する。対象は Apple Silicon 搭載の macOS 15 以降。以下の型名と処理名は設計上の仮称で、Blood の既存 API を示すものではない。
 
 ## データの流れ
 
@@ -31,7 +31,7 @@ Interval(projectId, startUtc, endUtc)
 
 **プロジェクト登録と SQLite の保存処理を実装する**　先行要件　なし
 
-正規化したルートを一意キーにする。XDG_DATA_HOME または `$HOME/.local/share` の devtime 配下に DB を作成し、スキーマ版と時刻索引を持つ。イベントは一意制約で再登録を無視する。
+正規化したルートを一意キーにする。XDG_DATA_HOME または `$HOME/Library/Application Support` の devtime 配下に DB を作成し、スキーマ版と時刻索引を持つ。イベントは一意制約で再登録を無視する。
 
 [受け入れテストの条件](requirements.md#r01)
 
@@ -39,7 +39,7 @@ Interval(projectId, startUtc, endUtc)
 
 **track で明示指定した作業ツリーの保存イベントを記録する**　先行要件　R01
 
-Linux のファイル通知を抽象化し、書込完了と置換保存を拾う。.git、無視対象、外部リンクを除き、入れ子の場合は最も深い対象に帰属させる。監視漏れは警告する。
+Git の対象一覧から約1秒ごとにファイルの識別番号・更新時刻・サイズを比較する。.git、無視対象、外部リンクを除き、入れ子の場合は最も深い対象に帰属させる。監視漏れは警告する。
 
 [受け入れテストの条件](requirements.md#r02)
 
